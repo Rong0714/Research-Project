@@ -21,10 +21,13 @@ app.MapPost("/api/identify", (IdentifyRequest request, DeltaE2000Classifier delt
     if (request.R is < 0 or > 255 || request.G is < 0 or > 255 || request.B is < 0 or > 255)
         return Results.BadRequest(new { error = "RGB values must be between 0 and 255." });
 
+    if (request.Method is not ("ml" or "de"))
+        return Results.BadRequest(new { error = "Method must be \"ml\" (machine learning) or \"de\" (CIEDE2000)." });
+
     var sample = new ColourSample(request.R, request.G, request.B,
         request.LightR, request.LightG, request.LightB, request.CorrectionApplied);
 
-    IColourClassifier classifier = request.Method == "de" ? deltaE : ml;
+    IColourClassifier classifier = request.Method == "de" ? deltaE : ml;  // only "ml" or "de" reach this line
     return Results.Ok(classifier.Classify(sample));
 });
 

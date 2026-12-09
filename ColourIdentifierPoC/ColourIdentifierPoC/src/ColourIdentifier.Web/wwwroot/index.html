@@ -47,6 +47,7 @@ select{min-height:44px;border:1px solid var(--line);border-radius:6px;background
 .stage{position:relative;background:var(--plane);border:1px dashed var(--line);border-radius:8px;overflow:hidden;min-height:260px;display:grid;place-items:center}
 .stage.drag{border-color:var(--ink);border-style:solid}
 #view{display:block;width:100%;height:auto;cursor:crosshair;touch-action:manipulation}
+#view:focus-visible{outline:3px solid var(--hi);outline-offset:-3px}
 .hint{position:absolute;left:12px;bottom:12px;background:rgba(20,20,20,.82);color:#fff;font-size:13px;padding:6px 10px;border-radius:4px;pointer-events:none}
 #file{position:absolute;width:1px;height:1px;opacity:0}
 </style>
@@ -66,9 +67,10 @@ select{min-height:44px;border:1px solid var(--line);border-radius:6px;background
     </select>
   </div>
   <div class="stage" id="stage">
-    <canvas id="view" width="1200" height="800" aria-label="Photo. Click an object to identify its colour."></canvas>
+    <canvas id="view" width="1200" height="800" tabindex="0" role="img" aria-describedby="kbhelp" aria-label="Photo. Click an object to identify its colour, or use the keyboard."></canvas>
     <div class="hint" id="hint">Sample image. Click an object, or drop your own photo here.</div>
   </div>
+  <p class="note" id="kbhelp">Keyboard: press Tab to select the photo, move the square with the arrow keys (hold Shift for bigger steps), then press Enter or Space to identify the colour.</p>
   <p class="note" id="imgnote">Sample image generated in the page. Photos stay in your browser and are never uploaded anywhere.</p>
 </section>
 
@@ -208,7 +210,7 @@ function load(file) {
     const k = Math.min(1, 1200 / Math.max(im.width, im.height));
     src.width = Math.round(im.width * k); src.height = Math.round(im.height * k);
     sctx.drawImage(im, 0, 0, src.width, src.height); URL.revokeObjectURL(url);
-    base = sctx.getImageData(0, 0, src.width, src.height); last = lastPt = null;
+    base = sctx.getImageData(0, 0, src.width, src.height); last = lastPt = null; latestRequest++;
     $('hint').textContent = 'Click an object to identify its colour.';
     $('imgnote').textContent = 'Your photo: ' + file.name + ' (' + src.width + ' × ' + src.height + ' px after resizing). It stays in your browser.';
     $('s1').textContent = 'Resized to ' + src.width + ' × ' + src.height + ' px';
@@ -278,13 +280,14 @@ function identify(x, y) {
   $('vRgb').textContent = rgb.join(', '); $('vHex').textContent = hex;
   $('vLab').textContent = L.map(v => v.toFixed(1)).join(', '); $('vMs').textContent = ms.toFixed(1) + ' ms';
   render(local, 'Browser (JavaScript)', method);
+  const requestId = ++latestRequest;
   if (server) {
     const t1 = performance.now();
     fetch('/api/identify', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ r: rgb[0], g: rgb[1], b: rgb[2], lightR: illum[0], lightG: illum[1], lightB: illum[2], correctionApplied: $('corr').checked, method }) })
       .then(res => res.ok ? res.json() : Promise.reject(res.status))
-      .then(j => { render(j, 'C# ColourCore (server)', method); $('vMs').textContent = (performance.now() - t1).toFixed(1) + ' ms (incl. server)'; })
-      .catch(() => { $('vEng').textContent = 'Browser (server not reachable)'; });
+      .then(j => { if (requestId !== latestRequest) return; render(j, 'C# ColourCore (server)', method); $('vMs').textContent = (performance.now() - t1).toFixed(1) + ' ms (incl. server)'; })
+      .catch(() => { if (requestId === latestRequest) $('vEng').textContent = 'Browser (server not reachable)'; });
   }
   $('feat').innerHTML = '<tbody>' + feats.map(([n, v]) => '<tr><td>' + n + '</td><td>' + v.toFixed(3) + '</td></tr>').join('') + '</tbody>';
   $('s3').textContent = keep.length + ' of ' + px.length + ' pixels kept';
@@ -302,7 +305,7 @@ function render(res, engine, method) {
   $('scores').innerHTML = res.scores.map((sc, i) => '<div class="row' + (i ? '' : ' top1') + '"><span style="text-transform:capitalize">' + esc(sc.name) + '</span><div class="tr"><div class="fl" style="width:' + Math.max(2, sc.bar * 100).toFixed(1) + '%"></div></div><span class="n">' + esc(sc.label) + '</span></div>').join('');
 }
 const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-let server = false;
+let server = false, latestRequest = 0;
 if (location.protocol.startsWith('http')) fetch('/api/health').then(r => { server = r.ok; if (server) $('imgnote').textContent += ' Connected to the C# ColourCore back end.'; }).catch(() => {});
 function reset() {
   ['name', 'sub'].forEach((id, i) => $(id).textContent = i ? 'The colour name appears here as text first; the swatch is extra.' : 'Click the photo');
@@ -310,6 +313,20 @@ function reset() {
   $('sw').style.background = ''; $('say').disabled = true; $('scores').innerHTML = '<p class="note">No result yet.</p>';
   document.querySelectorAll('.step').forEach(s => s.classList.remove('on'));
 }
+view.addEventListener('keydown', e => {
+  const step = e.shiftKey ? 80 : 20;
+  const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+  if (!lastPt) lastPt = [view.width >> 1, view.height >> 1];
+  if (moves[e.key]) {
+    e.preventDefault();
+    const [dx, dy] = moves[e.key];
+    lastPt = [Math.min(view.width - 1, Math.max(0, lastPt[0] + dx)), Math.min(view.height - 1, Math.max(0, lastPt[1] + dy))];
+    draw(); $('hint').hidden = true;
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); identify(...lastPt); draw(); $('hint').hidden = true;
+  }
+});
+view.addEventListener('focus', () => { if (!lastPt) { lastPt = [view.width >> 1, view.height >> 1]; draw(); } });
 view.addEventListener('click', e => {
   const b = view.getBoundingClientRect();
   lastPt = [Math.round((e.clientX - b.left) * view.width / b.width), Math.round((e.clientY - b.top) * view.height / b.height)];
