@@ -205,12 +205,13 @@ function sample() {
 }
 function load(file) {
   if (!file) return;
-  const url = URL.createObjectURL(file), im = new Image();
+  const requestId = ++latestRequest, url = URL.createObjectURL(file), im = new Image();
   im.onload = () => {
+    if (requestId !== latestRequest) { URL.revokeObjectURL(url); return; }
     const k = Math.min(1, 1200 / Math.max(im.width, im.height));
     src.width = Math.round(im.width * k); src.height = Math.round(im.height * k);
     sctx.drawImage(im, 0, 0, src.width, src.height); URL.revokeObjectURL(url);
-    base = sctx.getImageData(0, 0, src.width, src.height); last = lastPt = null; latestRequest++;
+    base = sctx.getImageData(0, 0, src.width, src.height); last = lastPt = null;
     $('hint').textContent = 'Click an object to identify its colour.';
     $('imgnote').textContent = 'Your photo: ' + file.name + ' (' + src.width + ' × ' + src.height + ' px after resizing). It stays in your browser.';
     $('s1').textContent = 'Resized to ' + src.width + ' × ' + src.height + ' px';
